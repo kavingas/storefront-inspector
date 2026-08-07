@@ -92,7 +92,7 @@ chrome-extension/
 
 ## Event Registry (`shared.js`)
 
-`EVENT_GROUPS` defines the two display groups and their required contexts:
+`EVENT_GROUPS` defines the three display groups and their required contexts:
 
 | Event label | `acdlEvent` key | Required contexts |
 |---|---|---|
@@ -104,12 +104,23 @@ chrome-extension/
 | Unit View | `recs-unit-view` | same |
 | Item Click | `recs-item-click` | same |
 | Add to Cart Click | `recs-item-add-to-cart-click` | same |
+| API Request Sent | `api-request-sent` | pageContext, storefrontInstanceContext, searchInput |
+| API Response Received | `api-response-received` | pageContext, storefrontInstanceContext, searchResults |
+| Results View | `results-view` | pageContext, storefrontInstanceContext, searchResults |
+| Product Click | `product-click` | pageContext, storefrontInstanceContext, searchResults, searchResultProduct |
+
+The **Live Search Events** group (last four rows above) covers the Adobe Commerce Live Search extension. In practice these only arrive via the Snowplow network capture path (Live Search doesn't push through `window.adobeDataLayer`), but the UI treats them like any other event group — no distinct badge or label.
+
+`product-click` is a Snowplow structured event (`se_ca: "search"`, `se_ac: "product-click"`, `se_la` = clicked SKU) rather than an unstructured `ue_px` event — `parseSnowplowParams` falls through to its `act || cat` fallback to derive the event name.
 
 `CONTEXT_VALIDATORS` maps each context key to required fields and optional `check()` functions:
 - `productContext` — requires `pricing.regularPrice` and `pricing.currencyCode`
 - `shoppingCartContext` — requires non-empty `items[]`
 - `changedProductsContext` — validates each `items[i].product` and `items[i].quantity`
 - `recommendationsContext` — validates each `units[i]` for `unitId`, `unitName`, `typeId`, non-empty `products[]`
+- `searchInput` — requires `searchUnitId`, `searchRequestId`, `query`, `page`, `perPage`, non-empty `queryTypes[]`
+- `searchResults` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, `productCount`, `categoryCount`, `suggestionCount`; checks `products`/`categories`/`suggestions`/`facets` are arrays (empty allowed — zero results is valid)
+- `searchResultProduct` — requires `name`, `sku`, `url`, `price`, `rank`
 
 ---
 

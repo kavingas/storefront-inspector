@@ -58,6 +58,35 @@ const EVENT_GROUPS = [
                 contexts: ['pageContext', 'storefrontInstanceContext', 'recommendationsContext']
             }
         ]
+    },
+    {
+        group: 'Live Search Events',
+        events: [
+            {
+                id: 'live-search-request',
+                label: 'API Request Sent',
+                acdlEvent: 'api-request-sent',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'searchInput']
+            },
+            {
+                id: 'live-search-response',
+                label: 'API Response Received',
+                acdlEvent: 'api-response-received',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'searchResults']
+            },
+            {
+                id: 'live-search-results-view',
+                label: 'Results View',
+                acdlEvent: 'results-view',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'searchResults']
+            },
+            {
+                id: 'live-search-product-click',
+                label: 'Product Click',
+                acdlEvent: 'product-click',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'searchResults', 'searchResultProduct']
+            }
+        ]
     }
 ];
 
@@ -148,6 +177,28 @@ const CONTEXT_VALIDATORS = {
                 if (!hasProducts) issues.push(`units[${i}].products is empty or missing`);
             });
         }
+    },
+    searchInput: {
+        label: 'Search Input',
+        requiredFields: ['searchUnitId', 'searchRequestId', 'query', 'page', 'perPage'],
+        check(ctx, issues) {
+            if (!Array.isArray(ctx.queryTypes) || ctx.queryTypes.length === 0) {
+                issues.push('queryTypes must be a non-empty array');
+            }
+        }
+    },
+    searchResults: {
+        label: 'Search Results',
+        requiredFields: ['searchUnitId', 'searchRequestId', 'page', 'perPage', 'productCount', 'categoryCount', 'suggestionCount'],
+        check(ctx, issues) {
+            for (const f of ['products', 'categories', 'suggestions', 'facets']) {
+                if (!Array.isArray(ctx[f])) issues.push(`${f} must be an array`);
+            }
+        }
+    },
+    searchResultProduct: {
+        label: 'Search Result Product',
+        requiredFields: ['name', 'sku', 'url', 'price', 'rank']
     }
 };
 
