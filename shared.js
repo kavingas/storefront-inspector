@@ -180,7 +180,9 @@ const CONTEXT_VALIDATORS = {
     },
     searchInput: {
         label: 'Search Input',
-        requiredFields: ['searchUnitId', 'searchRequestId', 'query', 'page', 'perPage'],
+        // query is intentionally not required — PLP category listing requests fetch
+        // "all products in a category" with an empty query, which is valid.
+        requiredFields: ['searchUnitId', 'searchRequestId', 'page', 'perPage'],
         check(ctx, issues) {
             if (!Array.isArray(ctx.queryTypes) || ctx.queryTypes.length === 0) {
                 issues.push('queryTypes must be a non-empty array');

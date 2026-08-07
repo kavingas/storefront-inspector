@@ -10,21 +10,22 @@ A Google Chrome DevTools extension that intercepts and validates Adobe Commerce 
 
 ```
 chrome-extension/
-├── manifest.json     MV3 manifest — declares scripts, permissions, devtools page
-├── devtools.html     Entry point registered as devtools_page; loads devtools.js
-├── devtools.js       Registers the "Commerce Events" tab in DevTools
-├── panel.html        The DevTools panel UI — loads shared.js then panel.js
-├── panel.js          All panel logic: event capture, validation, rendering
-├── shared.js         Event registry (EVENT_GROUPS, ALL_EVENTS) + validators
-├── injected.js       Runs in MAIN world — patches window.adobeDataLayer
-├── content.js        Isolated world bridge — postMessage → chrome.runtime
-├── background.js     Service worker — stores events per tab, routes to panel
-└── popup.js          Popup view (polls background every 1 s; separate from panel)
+├── manifest.json         MV3 manifest — declares scripts, permissions, devtools page
+├── devtools.html         Entry point registered as devtools_page; loads devtools.js
+├── devtools.js           Registers the "Commerce Events" tab in DevTools
+├── panel.html            The DevTools panel UI — loads shared.js, snowplow-parser.js, then panel.js
+├── panel.js              All panel logic: event capture, validation, rendering
+├── shared.js             Event registry (EVENT_GROUPS, ALL_EVENTS) + validators
+├── snowplow-parser.js    Shared Snowplow beacon decode/parse logic (SnowplowParser namespace)
+├── injected.js           Runs in MAIN world — patches window.adobeDataLayer and navigator.sendBeacon
+├── content.js            Isolated world bridge — postMessage → chrome.runtime
+├── background.js         Service worker — stores events per tab, routes to panel
+└── popup.js              Popup view (polls background every 1 s; separate from panel)
 ```
 
 ---
 
-## Event Capture — Two Independent Sources
+## Event Capture — Three Independent Sources
 
 ### Source 1: ACDL (Adobe Client Data Layer)
 
@@ -48,14 +49,30 @@ chrome-extension/
 **How it works (entirely within `panel.js`):**
 1. `chrome.devtools.network.getHAR()` — seeds from requests already in the Network panel when DevTools opens
 2. `chrome.devtools.network.onRequestFinished` listener — real-time capture for new requests
-3. `SP_URL_PATTERN` regex matches both GET (`/i?tv=`) and POST (`/tp2`) Snowplow endpoints
+3. `SnowplowParser.SP_URL_PATTERN` regex matches both GET (`/i?tv=`) and POST (`/tp2`) Snowplow endpoints
 4. For GET requests: params read from URL search params
-5. For POST requests: body parsed as `payload_data` JSON (`{ schema: "iglu:.../payload_data/...", data: [...] }`)
+5. For POST requests: body parsed via `SnowplowParser.paramSetsFromPostBody` as `payload_data` JSON (`{ schema: "iglu:.../payload_data/...", data: [...] }`)
 6. `ue_px` field (base64url) → decoded → parsed as self-describing event → event name extracted from schema URI path segment
 7. `cx` field (base64url) → decoded → parsed as contexts array → each entity mapped to `eventInfo` by converting kebab-case schema name to camelCase key (e.g. `product-context` → `productContext`)
 8. Results pushed into `networkEvents[]` array (kept separate from `allEvents[]` to avoid overwrite race condition with `GET_EVENTS` response)
 
 **No extra permissions are needed.** `chrome.devtools.network` is available in all DevTools page contexts without a manifest permission.
+
+**Known gap this source can miss:** if a beacon is fired right before a full-page navigation (e.g. Live Search's `product-click`, which fires a beacon and then immediately navigates to the product page), the DevTools Network domain instrumentation this source depends on can be torn down before `onRequestFinished` reports the request as complete — the event silently never arrives. See Source 3.
+
+### Source 3: `navigator.sendBeacon` Interception (page MAIN world)
+
+**Why this was added:** events fired right before a navigation are exactly what `navigator.sendBeacon` exists for (it guarantees delivery even after the document unloads) — but Source 2's reliance on `chrome.devtools.network.onRequestFinished` can still miss them, because that instrumentation is scoped to the network layer and can be reset around the navigation before it reports completion. Reading the beacon body at the moment the page *calls* `sendBeacon` sidesteps that race entirely: the full payload is already in hand regardless of what happens to the network transfer afterward.
+
+**How it works:**
+1. `injected.js` (MAIN world) wraps `navigator.sendBeacon`, preserving the original call/return value
+2. If the target URL matches `SnowplowParser.SP_URL_PATTERN`, the beacon body is read asynchronously (`Blob.text()`, `ArrayBuffer` via `TextDecoder`, `URLSearchParams.toString()`, or plain string) and parsed with the same `SnowplowParser.parseSnowplowParams` logic Source 2 uses
+3. Parsed events are sent via `window.postMessage` → `content.js` → `background.js`, reusing the exact same `EVENT_CAPTURED` pipeline as ACDL events (Source 1) — they land in `allEvents[]`, not `networkEvents[]`
+4. Tagged `source: 'snowplow-beacon'` (vs. `'snowplow'` for Source 2) so the origin is distinguishable in raw event data
+
+**Duplicates are expected and tolerated:** if a beacon completes normally (no navigation race), both Source 2 and Source 3 may independently capture it, producing two occurrences of the same event — consistent with the existing dual-capture design (Source 1 vs. Source 2 already documents this same tolerance).
+
+`snowplow-parser.js` holds all the shared decode/parse logic (`SP_URL_PATTERN`, `parseSnowplowParams`, `paramSetsFromPostBody`) behind a single `SnowplowParser` namespace object, used by both `panel.js` (Source 2) and `injected.js` (Source 3). It's namespaced deliberately: `injected.js` runs in the inspected page's actual MAIN world, so leaving several generically-named globals there (rather than one) would risk colliding with the page's own code.
 
 ---
 
@@ -63,8 +80,8 @@ chrome-extension/
 
 | Variable | Source | Cleared by |
 |---|---|---|
-| `allEvents[]` | Background (ACDL path) | `EVENTS_CLEARED` port msg, Clear button, `GET_EVENTS` response overwrites |
-| `networkEvents[]` | Snowplow network capture | `EVENTS_CLEARED` port msg, Clear button |
+| `allEvents[]` | Background — ACDL (Source 1) + sendBeacon interception (Source 3) | `EVENTS_CLEARED` port msg, Clear button, `GET_EVENTS` response overwrites |
+| `networkEvents[]` | Snowplow network capture (Source 2) | `EVENTS_CLEARED` port msg, Clear button |
 
 `buildEventMap()` merges both arrays into a `Map<eventName, occurrence[]>` that drives all rendering.
 
@@ -84,7 +101,8 @@ chrome-extension/
   },
   timestamp: 1714000000000,
   url: 'https://store.example.com/product.html',
-  source: 'snowplow'            // present only on network-captured events
+  source: 'snowplow'            // 'snowplow' (Source 2, network capture) or 'snowplow-beacon'
+                                 // (Source 3, sendBeacon interception); absent for ACDL events
 }
 ```
 
@@ -118,7 +136,7 @@ The **Live Search Events** group (last four rows above) covers the Adobe Commerc
 - `shoppingCartContext` — requires non-empty `items[]`
 - `changedProductsContext` — validates each `items[i].product` and `items[i].quantity`
 - `recommendationsContext` — validates each `units[i]` for `unitId`, `unitName`, `typeId`, non-empty `products[]`
-- `searchInput` — requires `searchUnitId`, `searchRequestId`, `query`, `page`, `perPage`, non-empty `queryTypes[]`
+- `searchInput` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, non-empty `queryTypes[]`. `query` is deliberately not required — PLP category listing requests fetch all products in a category with an empty query, which is valid.
 - `searchResults` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, `productCount`, `categoryCount`, `suggestionCount`; checks `products`/`categories`/`suggestions`/`facets` are arrays (empty allowed — zero results is valid)
 - `searchResultProduct` — requires `name`, `sku`, `url`, `price`, `rank`
 
@@ -135,7 +153,7 @@ The **Live Search Events** group (last four rows above) covers the Adobe Commerc
 
 | Type | Direction | Purpose |
 |---|---|---|
-| `EVENT_CAPTURED` | content.js → background | Store ACDL event, forward to panel |
+| `EVENT_CAPTURED` | content.js → background | Store ACDL or sendBeacon-intercepted event, forward to panel |
 | `GET_EVENTS` | panel → background | Load stored events on panel init |
 | `CLEAR_EVENTS` | panel → background | Clear storage + badge |
 | `EVENTS_CLEARED` | background → panel (port) | Panel resets both arrays |
@@ -160,9 +178,9 @@ The extension requires no build step — all files are plain JS loaded directly.
 
 - **No build toolchain** — plain JS/HTML/CSS only, zero dependencies, load-unpacked development
 - **MAIN-world injection** — required to access `window.adobeDataLayer` before page scripts run
-- **Dual capture** — ACDL and Snowplow network capture run independently; same event may appear from both if both channels are active
+- **Triple capture** — ACDL, Snowplow network capture, and sendBeacon interception run independently; same event may appear from more than one source if multiple channels catch it
 - **Separate `networkEvents` array** — avoids a race condition: the `GET_EVENTS` response from background overwrites `allEvents` on init; Snowplow events stored separately survive this
-- **No webRequest permission** — network capture uses `chrome.devtools.network` which is permission-free and provides full POST bodies; `webRequest` cannot read POST bodies in MV3
+- **No webRequest permission** — network capture uses `chrome.devtools.network` which is permission-free and provides full POST bodies; `webRequest` cannot read POST bodies in MV3. The sendBeacon interception (Source 3) reads the body directly from the page's own call arguments, so it needed no new permissions either.
 - **Session storage** — ACDL events persist across panel close/reopen and page navigations within the same browser session; cleared only on explicit Clear or tab close
 
 ---

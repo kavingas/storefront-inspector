@@ -134,4 +134,72 @@
             }
         }, 100);
     }
+
+    // ── Strategy 3: navigator.sendBeacon interception ─────────────────────────
+    // Some Snowplow events (e.g. Live Search "product-click") fire right before
+    // the page navigates away, which is exactly what sendBeacon exists for — the
+    // browser guarantees delivery even after the document unloads. But that same
+    // navigation can tear down the DevTools Network instrumentation before it
+    // reports the request as finished, so panel.js's chrome.devtools.network
+    // capture can miss it entirely. Reading the beacon body here, at the moment
+    // the page calls sendBeacon, sidesteps that race — we already have the full
+    // payload in hand regardless of what happens to the network transfer after.
+
+    function postSnowplowEvent(payload) {
+        try {
+            window.postMessage({
+                source: SOURCE,
+                type: 'EVENT_CAPTURED',
+                payload
+            }, '*');
+        } catch (e) {}
+    }
+
+    function bodyToText(data) {
+        return new Promise(resolve => {
+            if (typeof data === 'string') return resolve(data);
+            if (data == null) return resolve(null);
+            if (data instanceof Blob) {
+                data.text().then(resolve).catch(() => resolve(null));
+                return;
+            }
+            if (data instanceof URLSearchParams) return resolve(data.toString());
+            if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                try { resolve(new TextDecoder().decode(data)); } catch (_) { resolve(null); }
+                return;
+            }
+            // FormData and other body types aren't used by the Snowplow JS tracker — skip.
+            resolve(null);
+        });
+    }
+
+    function handleBeacon(url, data) {
+        let absoluteUrl;
+        try { absoluteUrl = new URL(url, window.location.href).href; } catch (_) { return; }
+        if (!SnowplowParser.SP_URL_PATTERN.test(absoluteUrl)) return;
+
+        bodyToText(data).then(bodyText => {
+            if (!bodyText) return;
+            for (const params of SnowplowParser.paramSetsFromPostBody(bodyText)) {
+                const { eventName, eventInfo, pageUrl } = SnowplowParser.parseSnowplowParams(params);
+                if (!eventName) continue;
+                postSnowplowEvent({
+                    event: eventName,
+                    eventInfo,
+                    timestamp: Date.now(),
+                    url: pageUrl || window.location.href,
+                    source: 'snowplow-beacon'
+                });
+            }
+        });
+    }
+
+    if (typeof navigator.sendBeacon === 'function') {
+        const origSendBeacon = navigator.sendBeacon.bind(navigator);
+        navigator.sendBeacon = function (url, data) {
+            const result = origSendBeacon(url, data);
+            try { handleBeacon(url, data); } catch (e) {}
+            return result;
+        };
+    }
 })();

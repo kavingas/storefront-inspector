@@ -24,7 +24,7 @@
     "content_scripts": [
         {
             "matches": ["<all_urls>"],
-            "js": ["injected.js"],
+            "js": ["snowplow-parser.js", "injected.js"],
             "run_at": "document_start",
             "world": "MAIN"
         },

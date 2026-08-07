@@ -456,157 +456,26 @@ function render() {
 // Mirrors the technique used by github.com/snowplow/chrome-snowplow-inspector:
 // chrome.devtools.network provides full HAR-format entries including POST bodies,
 // so we can read Snowplow beacon payloads without touching the page JS at all.
-
-const SP_URL_PATTERN = /^[^:]+:\/\/[^/?#;]+(\/[^/]+)*?\/(i\?(tv=|.*&tv=)|(com\.snowplowanalytics\.snowplow|collector)\/tp2)/i;
-
-function b64Decode(s) {
-    try {
-        // Snowplow uses URL-safe base64 (- and _ instead of + and /)
-        const standard = s.replace(/-/g, '+').replace(/_/g, '/');
-        return decodeURIComponent(escape(atob(standard)));
-    } catch (_) { return null; }
-}
-
-// Snowplow schema path segment → ACDL context key (real schemas omit the "-context" suffix)
-const SP_SCHEMA_TO_CONTEXT = {
-    'product':             'productContext',
-    'storefront-instance': 'storefrontInstanceContext',
-    'shopping-cart':       'shoppingCartContext',
-    'order':               'orderContext',
-    'changed-products':    'changedProductsContext',
-    'recommendations':     'recommendationsContext',
-};
-
-// "iglu:com.adobe.magento.entity/storefront-instance/jsonschema/3-0-3" → "storefrontInstanceContext"
-function schemaNameToKey(schemaUri) {
-    const name = schemaUri.split('/')[1] || '';
-    return SP_SCHEMA_TO_CONTEXT[name] || name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-}
-
-function parseSnowplowParams(params) {
-    let eventName = null;
-    const eventInfo = {};
-
-    // Self-describing (unstructured) event — ue_px is base64url, ue_pr is plain JSON
-    const rawUe = params.get('ue_px') || params.get('ue_pr');
-    if (rawUe) {
-        const text = params.has('ue_px') ? b64Decode(rawUe) : rawUe;
-        if (text) {
-            try {
-                // { schema: "iglu:...unstruct_event...", data: { schema: "iglu:.../event-name/...", data: {...} } }
-                const ue = JSON.parse(text);
-                const innerSchema = ue?.data?.schema || '';
-                const eventSlug = innerSchema.split('/')[1];
-                if (eventSlug) eventName = eventSlug;
-                Object.assign(eventInfo, ue?.data?.data || {});
-            } catch (_) {}
-        }
-    }
-
-    // Fallback for page-view (e=pv) and structured events (e=se)
-    if (!eventName) {
-        const e = params.get('e');
-        if (e === 'pv') eventName = 'page-view';
-        else if (e === 'se') {
-            const cat = params.get('se_ca');
-            const act = params.get('se_ac');
-            if (cat === 'product' && act === 'view') {
-                eventName = 'product-page-view';
-            } else if (cat === 'recommendation-unit') {
-                const SP_REC_ACTION = {
-                    'view':                  'recs-unit-view',
-                    'impression-render':     'recs-unit-impression-render',
-                    'rec-click':             'recs-item-click',
-                    'rec-add-to-cart-click': 'recs-item-add-to-cart-click',
-                };
-                eventName = SP_REC_ACTION[act] || null;
-            } else {
-                eventName = act || cat || null;
-            }
-        }
-    }
-
-    // Contexts — cx is base64url, co is plain JSON
-    const rawCtx = params.get('cx') || params.get('co');
-    if (rawCtx) {
-        const text = params.has('cx') ? b64Decode(rawCtx) : rawCtx;
-        if (text) {
-            try {
-                // { schema: "iglu:...contexts...", data: [ { schema: "iglu:.../context-name/...", data: {...} } ] }
-                const ctx = JSON.parse(text);
-                const recUnits = [];
-                const recItemsByUnitId = {};
-                for (const entity of (ctx?.data || [])) {
-                    const schemaName = (entity.schema || '').split('/')[1];
-                    if (schemaName === 'recommendation-unit') {
-                        recUnits.push(entity.data);
-                    } else if (schemaName === 'recommended-item') {
-                        const uid = entity.data?.unitId;
-                        if (uid) {
-                            if (!recItemsByUnitId[uid]) recItemsByUnitId[uid] = [];
-                            recItemsByUnitId[uid].push(entity.data);
-                        }
-                    } else {
-                        const key = schemaNameToKey(entity.schema || '');
-                        if (key) eventInfo[key] = entity.data;
-                    }
-                }
-                if (recUnits.length > 0) {
-                    eventInfo.recommendationsContext = {
-                        units: recUnits.map(unit => ({
-                            ...unit,
-                            products: recItemsByUnitId[unit.unitId] || []
-                        }))
-                    };
-                }
-            } catch (_) {}
-        }
-    }
-
-    // A standard Snowplow page view (e=pv) with product context is a product-page-view
-    if (eventName === 'page-view' && eventInfo.productContext) {
-        eventName = 'product-page-view';
-    }
-
-    // place-order sends the order increment ID in se_la rather than an order context schema
-    if (eventName === 'place-order' && !eventInfo.orderContext && params.get('se_la')) {
-        eventInfo.orderContext = { orderId: params.get('se_la') };
-    }
-
-    // Snowplow has no "page" context schema — derive pageType from the event name
-    if (eventName && !eventInfo.pageContext) {
-        const SP_PAGE_TYPE = {
-            'product-page-view': 'product',
-            'add-to-cart':       'product',
-            'place-order':       'checkout',
-        };
-        eventInfo.pageContext = { pageType: SP_PAGE_TYPE[eventName] || 'cms' };
-    }
-
-    return { eventName, eventInfo, pageUrl: params.get('url') || '' };
-}
+//
+// SnowplowParser (SP_URL_PATTERN, parseSnowplowParams, paramSetsFromPostBody) is
+// provided by snowplow-parser.js (loaded before this script). The same functions
+// are reused by injected.js to catch beacons that never finish a full network
+// round-trip (e.g. a Live Search "product-click" that navigates away immediately
+// after firing the beacon).
 
 function extractSnowplowPayloads(entry) {
-    if (!SP_URL_PATTERN.test(entry.request.url)) return [];
+    if (!SnowplowParser.SP_URL_PATTERN.test(entry.request.url)) return [];
 
     const paramSets = [];
     if (entry.request.method === 'GET') {
         try { paramSets.push(new Map(new URL(entry.request.url).searchParams)); } catch (_) {}
     } else if (entry.request.method === 'POST') {
-        const body = entry.request.postData?.text;
-        if (body) {
-            try {
-                const parsed = JSON.parse(body);
-                for (const item of (parsed.data || [])) {
-                    paramSets.push(new Map(Object.entries(item)));
-                }
-            } catch (_) {}
-        }
+        paramSets.push(...SnowplowParser.paramSetsFromPostBody(entry.request.postData?.text));
     }
 
     const payloads = [];
     for (const params of paramSets) {
-        const { eventName, eventInfo, pageUrl } = parseSnowplowParams(params);
+        const { eventName, eventInfo, pageUrl } = SnowplowParser.parseSnowplowParams(params);
         if (!eventName) continue;
         payloads.push({
             event: eventName,
