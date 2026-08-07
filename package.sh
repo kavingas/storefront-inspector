@@ -13,7 +13,7 @@ zip "$OUTPUT" \
   devtools.html devtools.js \
   panel.html panel.js \
   popup.html popup.js \
-  background.js content.js injected.js shared.js \
+  background.js content.js injected.js shared.js snowplow-parser.js \
   icons/icon16.png icons/icon48.png icons/icon128.png
 
 echo "Packaged: $OUTPUT"
