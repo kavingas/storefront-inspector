@@ -1,6 +1,6 @@
 'use strict';
 
-// EVENT_GROUPS, ALL_EVENTS, CONTEXT_VALIDATORS, validateContext, validateEvent
+// EVENT_GROUPS, ALL_EVENTS, CONTEXT_VALIDATORS, validateContext, validateEvent, collectApiUnitIds
 // are provided by shared.js, loaded before this script.
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -63,9 +63,12 @@ chrome.runtime.sendMessage({ type: 'GET_EVENTS', tabId }, response => {
 
 // ── UI helpers ───────────────────────────────────────────────────────────────
 
+// Unit ids received from the Recommendations API; refreshed on every render()
+let knownUnitIds = new Set();
+
 function statusClass(occurrences, eventConfig) {
     if (occurrences.length === 0) return 'not-fired';
-    const { hasIssues } = validateEvent(eventConfig, occurrences[occurrences.length - 1].eventInfo || {});
+    const { hasIssues } = validateEvent(eventConfig, occurrences[occurrences.length - 1].eventInfo || {}, { knownUnitIds });
     return hasIssues ? 'issues' : 'ok';
 }
 
@@ -262,7 +265,7 @@ function renderMain(eventMap) {
     const occIdx = selectedOccurrenceIndex[ec.id] ?? occs.length - 1;
 
     const occ    = occs[occIdx];
-    const { contextResults } = validateEvent(ec, occ.eventInfo || {});
+    const { contextResults } = validateEvent(ec, occ.eventInfo || {}, { knownUnitIds });
 
     const ctxTitle = document.createElement('div');
     ctxTitle.className = 'section-title';
@@ -383,7 +386,7 @@ function renderStats(eventMap) {
     for (const ec of ALL_EVENTS) {
         const occs = eventMap.get(ec.acdlEvent) || [];
         if (occs.length > 0) {
-            const { hasIssues } = validateEvent(ec, occs[occs.length - 1].eventInfo || {});
+            const { hasIssues } = validateEvent(ec, occs[occs.length - 1].eventInfo || {}, { knownUnitIds });
             if (hasIssues) issueCount++;
         }
     }
@@ -437,6 +440,7 @@ function renderStats(eventMap) {
 
 function render() {
     const eventMap = buildEventMap();
+    knownUnitIds = collectApiUnitIds(eventMap.get('recs-api-response-received'));
 
     if (!selectedEventId && hasAnyEvents()) {
         for (const ec of ALL_EVENTS) {

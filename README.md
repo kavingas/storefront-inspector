@@ -10,8 +10,10 @@ The extension captures events from two independent sources and validates the con
 
 | Group | Events |
 |---|---|
-| Adobe Commerce Events | Page View, Product View, Add to Cart, Place Order |
-| Recommendations Events | Unit Render, Unit View, Item Click, Add to Cart Click |
+| Adobe Commerce Events | Page View, Product View, Add to Cart, Place Order, Initiate Checkout |
+| Recommendations Events | Unit Render, Unit View, Item Click, Add to Cart Click, API Request Sent, API Response Received |
+| Live Search Events | API Request Sent, API Response Received, Results View, Product Click, Category Page |
+| Snowplow Tracker Events | Page Ping, Link Click |
 
 ## How it works
 

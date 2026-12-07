@@ -27,6 +27,12 @@ const EVENT_GROUPS = [
                 label: 'Place Order',
                 acdlEvent: 'place-order',
                 contexts: ['pageContext', 'storefrontInstanceContext', 'shoppingCartContext', 'orderContext']
+            },
+            {
+                id: 'initiate-checkout',
+                label: 'Initiate Checkout',
+                acdlEvent: 'initiate-checkout',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'shoppingCartContext']
             }
         ]
     },
@@ -55,6 +61,18 @@ const EVENT_GROUPS = [
                 id: 'recs-add-to-cart-click',
                 label: 'Add to Cart Click',
                 acdlEvent: 'recs-item-add-to-cart-click',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'recommendationsContext']
+            },
+            {
+                id: 'recs-api-request',
+                label: 'API Request Sent',
+                acdlEvent: 'recs-api-request-sent',
+                contexts: ['pageContext', 'storefrontInstanceContext']
+            },
+            {
+                id: 'recs-api-response',
+                label: 'API Response Received',
+                acdlEvent: 'recs-api-response-received',
                 contexts: ['pageContext', 'storefrontInstanceContext', 'recommendationsContext']
             }
         ]
@@ -85,6 +103,29 @@ const EVENT_GROUPS = [
                 label: 'Product Click',
                 acdlEvent: 'product-click',
                 contexts: ['pageContext', 'storefrontInstanceContext', 'searchResults', 'searchResultProduct']
+            },
+            {
+                id: 'live-search-category-page',
+                label: 'Category Page',
+                acdlEvent: 'category-page',
+                contexts: ['pageContext', 'storefrontInstanceContext', 'searchResults']
+            }
+        ]
+    },
+    {
+        group: 'Snowplow Tracker Events',
+        events: [
+            {
+                id: 'page-ping',
+                label: 'Page Ping',
+                acdlEvent: 'page-ping',
+                contexts: ['pageContext', 'storefrontInstanceContext']
+            },
+            {
+                id: 'link-click',
+                label: 'Link Click',
+                acdlEvent: 'link_click',
+                contexts: ['pageContext', 'storefrontInstanceContext']
             }
         ]
     }
@@ -164,10 +205,27 @@ const CONTEXT_VALIDATORS = {
     recommendationsContext: {
         label: 'Recommendations',
         nonEmptyArrays: ['units'],
-        check(ctx, issues) {
+        check(ctx, issues, options) {
             if (!Array.isArray(ctx.units)) return;
+            const knownUnitIds = options && options.knownUnitIds;
+            if (knownUnitIds && knownUnitIds.size === 0 && ctx.units.some(u => u && u.unitId)) {
+                issues.push('unitId not verified: no recs-api-response-received event captured yet');
+            }
             ctx.units.forEach((unit, i) => {
                 if (!unit.unitId) issues.push(`units[${i}].unitId is missing`);
+                else {
+                    // With no API response captured there is nothing to compare against (warned above)
+                    if (knownUnitIds && knownUnitIds.size > 0 && !knownUnitIds.has(unit.unitId)) {
+                        issues.push(`units[${i}].unitId "${unit.unitId}" was not received in any recs-api-response-received event`);
+                    }
+                    if (Array.isArray(unit.products)) {
+                        unit.products.forEach((product, j) => {
+                            if (product && product.unitId != null && product.unitId !== unit.unitId) {
+                                issues.push(`units[${i}].products[${j}].unitId "${product.unitId}" does not match units[${i}].unitId "${unit.unitId}"`);
+                            }
+                        });
+                    }
+                }
                 // Snowplow uses 'name'; ACDL uses 'unitName'
                 if (!unit.unitName && !unit.name) issues.push(`units[${i}].unitName is missing`);
                 // Snowplow uses 'recType'; ACDL uses 'typeId'
@@ -204,7 +262,7 @@ const CONTEXT_VALIDATORS = {
     }
 };
 
-function validateContext(contextKey, ctx) {
+function validateContext(contextKey, ctx, options) {
     if (ctx == null) return ['context is null or missing'];
     if (typeof ctx !== 'object') return [`expected object, got ${typeof ctx}`];
 
@@ -220,18 +278,35 @@ function validateContext(contextKey, ctx) {
         const val = ctx[field];
         if (!Array.isArray(val) || val.length === 0) issues.push(`${field} must be a non-empty array`);
     }
-    if (typeof v.check === 'function') v.check(ctx, issues);
+    if (typeof v.check === 'function') v.check(ctx, issues, options);
     return issues;
 }
 
-function validateEvent(eventConfig, eventInfo) {
+// Unit ids handed out by the Recommendations API: every unit in recs-api-response-received events.
+// Other recs events (unit view/render/click) must reference one of these.
+function collectApiUnitIds(apiResponseOccurrences) {
+    const ids = new Set();
+    for (const occ of (apiResponseOccurrences || [])) {
+        const units = occ.eventInfo && occ.eventInfo.recommendationsContext && occ.eventInfo.recommendationsContext.units;
+        if (!Array.isArray(units)) continue;
+        for (const unit of units) {
+            if (unit && unit.unitId) ids.add(unit.unitId);
+        }
+    }
+    return ids;
+}
+
+// options.knownUnitIds — Set from collectApiUnitIds(); the API response event itself is the
+// source of truth, so it is not checked against it.
+function validateEvent(eventConfig, eventInfo, options) {
     const contextResults = [];
     let hasIssues = false;
+    const ctxOptions = eventConfig.acdlEvent === 'recs-api-response-received' ? {} : (options || {});
 
     for (const ctxKey of eventConfig.contexts) {
         const ctx = eventInfo[ctxKey];
         const present = ctx != null;
-        const issues = present ? validateContext(ctxKey, ctx) : ['context is missing'];
+        const issues = present ? validateContext(ctxKey, ctx, ctxOptions) : ['context is missing'];
         const label = (CONTEXT_VALIDATORS[ctxKey] || {}).label || ctxKey;
         if (!present || issues.length > 0) hasIssues = true;
         contextResults.push({ key: ctxKey, label, present, issues });

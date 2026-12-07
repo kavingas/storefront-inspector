@@ -1,13 +1,16 @@
 'use strict';
 
-// EVENT_GROUPS, ALL_EVENTS, CONTEXT_VALIDATORS, validateContext, validateEvent
+// EVENT_GROUPS, ALL_EVENTS, CONTEXT_VALIDATORS, validateContext, validateEvent, collectApiUnitIds
 // are provided by shared.js, loaded before this script.
 
 // ── DOM Rendering ────────────────────────────────────────────────────────────
 
+// Unit ids received from the Recommendations API; refreshed on every render
+let knownUnitIds = new Set();
+
 function getStatusClass(occurrences, eventConfig) {
     if (occurrences.length === 0) return 'not-fired';
-    const { hasIssues } = validateEvent(eventConfig, occurrences[occurrences.length - 1].eventInfo || {});
+    const { hasIssues } = validateEvent(eventConfig, occurrences[occurrences.length - 1].eventInfo || {}, { knownUnitIds });
     return hasIssues ? 'issues' : 'ok';
 }
 
@@ -138,7 +141,7 @@ function renderEventRow(eventConfig, occurrences) {
         }
 
         const occ = occurrences[currentOccIndex];
-        const { contextResults } = validateEvent(eventConfig, occ.eventInfo || {});
+        const { contextResults } = validateEvent(eventConfig, occ.eventInfo || {}, { knownUnitIds });
 
         const selector = renderOccurrenceSelector(occurrences, currentOccIndex, (i) => {
             currentOccIndex = i;
@@ -209,6 +212,7 @@ function renderAll(allEvents) {
         if (!eventMap.has(ev.event)) eventMap.set(ev.event, []);
         eventMap.get(ev.event).push(ev);
     }
+    knownUnitIds = collectApiUnitIds(eventMap.get('recs-api-response-received'));
 
     const total  = ALL_EVENTS.length;
     const fired  = ALL_EVENTS.filter(ec => (eventMap.get(ec.acdlEvent) || []).length > 0).length;
@@ -247,7 +251,7 @@ function renderAll(allEvents) {
     for (const ec of ALL_EVENTS) {
         const occs = eventMap.get(ec.acdlEvent) || [];
         if (occs.length > 0) {
-            const { hasIssues } = validateEvent(ec, occs[occs.length - 1].eventInfo || {});
+            const { hasIssues } = validateEvent(ec, occs[occs.length - 1].eventInfo || {}, { knownUnitIds });
             if (hasIssues) issueCount++;
         }
     }

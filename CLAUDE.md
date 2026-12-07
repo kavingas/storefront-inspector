@@ -118,14 +118,20 @@ chrome-extension/
 | Product View | `product-page-view` | + productContext |
 | Add to Cart | `add-to-cart` | + shoppingCartContext, changedProductsContext |
 | Place Order | `place-order` | + shoppingCartContext, orderContext |
+| Initiate Checkout | `initiate-checkout` | pageContext, storefrontInstanceContext, shoppingCartContext |
 | Unit Render | `recs-unit-impression-render` | pageContext, storefrontInstanceContext, recommendationsContext |
 | Unit View | `recs-unit-view` | same |
 | Item Click | `recs-item-click` | same |
 | Add to Cart Click | `recs-item-add-to-cart-click` | same |
+| Recs API Request Sent | `recs-api-request-sent` | pageContext, storefrontInstanceContext |
+| Recs API Response Received | `recs-api-response-received` | pageContext, storefrontInstanceContext, recommendationsContext |
 | API Request Sent | `api-request-sent` | pageContext, storefrontInstanceContext, searchInput |
 | API Response Received | `api-response-received` | pageContext, storefrontInstanceContext, searchResults |
 | Results View | `results-view` | pageContext, storefrontInstanceContext, searchResults |
 | Product Click | `product-click` | pageContext, storefrontInstanceContext, searchResults, searchResultProduct |
+| Category Page | `category-page` | pageContext, storefrontInstanceContext, searchResults |
+| Page Ping | `page-ping` | pageContext, storefrontInstanceContext |
+| Link Click | `link_click` | pageContext, storefrontInstanceContext |
 
 The **Live Search Events** group (last four rows above) covers the Adobe Commerce Live Search extension. In practice these only arrive via the Snowplow network capture path (Live Search doesn't push through `window.adobeDataLayer`), but the UI treats them like any other event group — no distinct badge or label.
 
@@ -135,7 +141,7 @@ The **Live Search Events** group (last four rows above) covers the Adobe Commerc
 - `productContext` — requires `pricing.regularPrice` and `pricing.currencyCode`
 - `shoppingCartContext` — requires non-empty `items[]`
 - `changedProductsContext` — validates each `items[i].product` and `items[i].quantity`
-- `recommendationsContext` — validates each `units[i]` for `unitId`, `unitName`, `typeId`, non-empty `products[]`
+- `recommendationsContext` — validates each `units[i]` for `unitId`, `unitName`, `typeId`, non-empty `products[]`; `unitId` must also match a unit received in a `recs-api-response-received` event (set built by `collectApiUnitIds`; if none captured yet the check is skipped and a "not verified" warning is shown instead), and each `products[j].unitId` must equal its unit's `unitId`
 - `searchInput` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, non-empty `queryTypes[]`. `query` is deliberately not required — PLP category listing requests fetch all products in a category with an empty query, which is valid.
 - `searchResults` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, `productCount`, `categoryCount`, `suggestionCount`; checks `products`/`categories`/`suggestions`/`facets` are arrays (empty allowed — zero results is valid)
 - `searchResultProduct` — requires `name`, `sku`, `url`, `price`, `rank`

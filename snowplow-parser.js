@@ -64,6 +64,7 @@ const SnowplowParser = (function () {
         if (!eventName) {
             const e = params.get('e');
             if (e === 'pv') eventName = 'page-view';
+            else if (e === 'pp') eventName = 'page-ping';
             else if (e === 'se') {
                 const cat = params.get('se_ca');
                 const act = params.get('se_ac');
@@ -75,6 +76,9 @@ const SnowplowParser = (function () {
                         'impression-render':     'recs-unit-impression-render',
                         'rec-click':             'recs-item-click',
                         'rec-add-to-cart-click': 'recs-item-add-to-cart-click',
+                        // prefixed to avoid colliding with the Live Search events of the same se_action
+                        'api-request-sent':      'recs-api-request-sent',
+                        'api-response-received': 'recs-api-response-received',
                     };
                     eventName = SP_REC_ACTION[act] || null;
                 } else {
@@ -136,6 +140,7 @@ const SnowplowParser = (function () {
                 'product-page-view': 'product',
                 'add-to-cart':       'product',
                 'place-order':       'checkout',
+                'initiate-checkout': 'checkout',
             };
             eventInfo.pageContext = { pageType: SP_PAGE_TYPE[eventName] || 'cms' };
         }
