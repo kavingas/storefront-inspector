@@ -13,14 +13,17 @@ chrome-extension/
 ├── manifest.json         MV3 manifest — declares scripts, permissions, devtools page
 ├── devtools.html         Entry point registered as devtools_page; loads devtools.js
 ├── devtools.js           Registers the "Commerce Events" tab in DevTools
-├── panel.html            The DevTools panel UI — loads shared.js, snowplow-parser.js, then panel.js
-├── panel.js              All panel logic: event capture, validation, rendering
-├── shared.js             Event registry (EVENT_GROUPS, ALL_EVENTS) + validators
+├── panel.html            DevTools panel markup — tabs Captured events / Dashboard (internal id `pipeline`) / Recommendation types; loads theme.js, ui.css, panel.css, then shared.js, snowplow-parser.js, panel.js
+├── panel.css             Panel layout (grid, sidebar, tables); narrow layout below 720px
+├── panel.js              Capture (Source 2 network, recs calls, collector status) + rendering with the h() DOM helper
+├── ui.css                Design tokens (light/dark via <html data-theme>) and shared components (btn, badge, chip, callout, card)
+├── theme.js              Sets data-theme from chrome.devtools.panels.themeName (panel) or prefers-color-scheme (popup)
+├── shared.js             Event registry, validators, pipeline/mode analysis, REC_TYPES, EVENT_GUIDE
 ├── snowplow-parser.js    Shared Snowplow beacon decode/parse logic (SnowplowParser namespace)
 ├── injected.js           Runs in MAIN world — patches window.adobeDataLayer and navigator.sendBeacon
 ├── content.js            Isolated world bridge — postMessage → chrome.runtime
 ├── background.js         Service worker — stores events per tab, routes to panel
-└── popup.js              Popup view (polls background every 1 s; separate from panel)
+├── popup.html / popup.css / popup.js   Toolbar popup: how to open the panel (static guide + version)
 ```
 
 ---
@@ -145,6 +148,26 @@ The **Live Search Events** group (last four rows above) covers the Adobe Commerc
 - `searchInput` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, non-empty `queryTypes[]`. `query` is deliberately not required — PLP category listing requests fetch all products in a category with an empty query, which is valid.
 - `searchResults` — requires `searchUnitId`, `searchRequestId`, `page`, `perPage`, `productCount`, `categoryCount`, `suggestionCount`; checks `products`/`categories`/`suggestions`/`facets` are arrays (empty allowed — zero results is valid)
 - `searchResultProduct` — requires `name`, `sku`, `url`, `price`, `rank`
+
+### Data-store contract (`contractFindings` in `shared.js`)
+
+Applied only when `options.snowplow` is set (`validateOccurrence()` derives it from `occ.source`; ACDL events have a different payload shape). `validateEvent()` returns `willBeRejected` and per-context `rejected` flags; rejected issues are prefixed "Rejected by the data store — " and use the data-store wording (`$.placement: is missing but it is required`). Only properties whose absence or wrong type makes enrichment reject the whole event are flagged as rejections; everything else is a "Check —" finding. Keep the rules in sync with `event-data-contract.md` of the snowplow-event-investigation skill (the MCP's `contracts.py`).
+
+### Recommendations mode (`analyzeRecsMode` in `shared.js`, `captureRecsCall` in `panel.js`)
+
+`panel.js` records POSTs to `/precs/recommendations` (mode `custom`) and `/precs/preconfigured` (mode `preconfigured`) from `chrome.devtools.network` (HAR seed + `onRequestFinished`), parses the request and response units (`parseRecsUnits`) and groups them into page loads (`entry.pageref`, fallback navigation counter). `analyzeRecsMode()` is pure and returns the per-unit table and the warn/ok/info flags rendered in `#modePanel`. Not captured by `injected.js`, so it needs DevTools open (or the request still in the Network panel when it opens).
+
+### Pipeline checks (`analyzeCollector`, `analyzeDashboardReadiness` in `shared.js`; `renderPipeline` in `panel.js`)
+
+`captureCollectorRequest()` records every Snowplow collector request with `entry.response.status` (0 = blocked/failed), grouped into page loads like the Recommendations calls. `DASHBOARD_COLUMNS` mirrors the required-events table of the Adobe storefront events documentation; `DASHBOARD_EVENT_KEYS` maps the documentation event names to this extension's event keys. An event is `datalayer-only` when it was captured from ACDL (no `source`) but no Snowplow beacon of the same event was seen. Both panels sit in `#bottomPanels` next to the Recommendations mode panel.
+
+### UI conventions (panel)
+
+- No inline scripts; styles in `ui.css` / `panel.css` (the only inline styles are one-off margins and the meter width).
+- Status is icon + text everywhere (`STATUS`, `EVENT_STATE` in `panel.js`), never colour only. States: `ok`, `issues`, `rejected`, `missing`; event chips add `warn` and `datalayer-only`.
+- Rendering is rAF-batched (`render()` → `renderNow()`); only the active tab is rebuilt. The Dashboard tab (internal id `pipeline`) keeps a persistent shell (`pipelineShell`) so the Commerce Admin unit id textarea keeps focus. Context cards (`<details>`) remember user toggles in `ui.open`.
+- Recommendation types: `REC_TYPES` in `shared.js` mirrors the Adobe documentation table (source URL in a comment). `recTypeForSignal()` maps ranker signals (`rankerBlended[].signal`) to a type; only `most_viewed`, `viewed_viewed` (plus `recently_viewed`, `more_like_this`, which are not documentation types) were observed on real storefronts, the rest are matched by name. `analyzeRecTypes()` derives the per-type status from the captured events.
+- `tabs` permission is intentionally not requested.
 
 ---
 

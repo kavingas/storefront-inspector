@@ -11,8 +11,9 @@ rm -f "$OUTPUT"
 zip "$OUTPUT" \
   manifest.json \
   devtools.html devtools.js \
-  panel.html panel.js \
-  popup.html popup.js \
+  panel.html panel.js panel.css \
+  popup.html popup.js popup.css \
+  theme.js ui.css \
   background.js content.js injected.js shared.js snowplow-parser.js \
   icons/icon16.png icons/icon48.png icons/icon128.png
 
