@@ -276,7 +276,13 @@ function renderDetail(eventMap) {
         return;
     }
 
-    const st = eventStatus(occs, ec);
+    if (occs.length && (ui.occurrence[ec.id] == null || ui.occurrence[ec.id] >= occs.length)) ui.occurrence[ec.id] = occs.length - 1;
+    const idx = ui.occurrence[ec.id];
+    const occ = occs[idx];
+
+    // The header reflects the selected occurrence, so it always agrees with the banner and cards below
+    const result = occs.length ? validateOccurrence(ec, occ, knownUnitIds) : null;
+    const st = !result ? 'missing' : result.willBeRejected ? 'rejected' : result.hasIssues ? 'issues' : 'ok';
     root.appendChild(h('div', { class: 'detail-head' },
         statusIcon(st),
         h('div', { class: 'grow' },
@@ -289,10 +295,6 @@ function renderDetail(eventMap) {
         return;
     }
 
-    if (ui.occurrence[ec.id] == null || ui.occurrence[ec.id] >= occs.length) ui.occurrence[ec.id] = occs.length - 1;
-    const idx = ui.occurrence[ec.id];
-    const occ = occs[idx];
-
     if (occs.length > 1) {
         root.appendChild(h('div', { class: 'occ-bar' },
             h('span', { class: 'section-title', style: 'margin:0', text: 'Occurrence' }),
@@ -302,8 +304,6 @@ function renderDetail(eventMap) {
                     onclick: () => { ui.occurrence[ec.id] = i; render(); }
                 }, `#${i + 1} ${new Date(o.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`)))));
     }
-
-    const result = validateOccurrence(ec, occ, knownUnitIds);
 
     if (result.willBeRejected) {
         root.appendChild(callout('danger',
