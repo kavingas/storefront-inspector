@@ -24,6 +24,7 @@ chrome-extension/
 ├── content.js            Isolated world bridge — postMessage → chrome.runtime
 ├── background.js         Service worker — stores events per tab, routes to panel
 ├── popup.html / popup.css / popup.js   Toolbar popup: how to open the panel (static guide + version)
+└── docs/img/             README screenshots (demo data, fictional store) and explain-visually diagrams — never use customer data
 ```
 
 ---
